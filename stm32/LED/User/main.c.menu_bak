@@ -1,0 +1,407 @@
+/* 最后修改时间：2026-09-01 14:12:51 */
+#include "stm32f10x.h"
+#include "LED.h"
+#include "Key.h"
+#include "FMQ.h"
+#include "LightSenser.h"
+#include "OLED.h"
+#include "Timer.h"
+#include <string.h>
+
+/* ===================== 应用状态机 =====================
+ * 整个程序就是一个“状态机”：每个菜单/子功能是一个状态，
+ * 主循环根据当前状态 + 按键事件 + 时间，决定做什么。
+ * 这样所有任务都是非阻塞的，永远不会卡住主循环。
+ */
+typedef enum {
+    STATE_MENU = 0,
+    STATE_LED,
+    STATE_LIGHT,
+    STATE_BUZZER,
+    STATE_STOPWATCH,
+    STATE_LIGHT_AND_LIGHT,
+    STATE_MARQUEE
+} AppState_t;
+
+static AppState_t g_state = STATE_MENU;
+
+/* 主菜单（OLED 用的是 ASCII 8x16 字库，不能显示中文） */
+static char *g_menu_items[] = {
+    "1.LED Blink",
+    "2.Light",
+    "3.Buzzer",
+    "4.Stopwatch",
+    "5.Light and Light",
+    "6.Marquee"
+};
+#define MENU_COUNT  (sizeof(g_menu_items) / sizeof(g_menu_items[0]))
+#define MENU_PAGE   4   /* OLED 一屏最多显示 4 行（8x16 字库） */
+
+/* 分片参数：内容 15 列 + 尾部 1 列省略号，共 16 列（反色方案无需光标列） */
+#define MENU_CHARS   15   /* 每段内容字符数 */
+#define MENU_SEG_MAX 8    /* 最多分片数（15*8=120 字符足够覆盖菜单项） */
+#define MENU_DISP_W  17   /* 每段字符串缓冲：15 内容 + 1 省略号 + 结束符 */
+static uint8_t g_cursor = 0;
+
+/* 分段字符串：把超长菜单项按"内容 + 省略号"分片，链式承载 */
+typedef struct {
+    char    seg[MENU_SEG_MAX][MENU_DISP_W];   /* 每段已含内容 + 省略号 */
+    uint8_t n;                                 /* 分片总数 */
+} MenuFrag_t;
+
+/* 分段动画状态（仅当前选中项使用） */
+static MenuFrag_t g_frag;        /* 当前选中项的分片 */
+static uint8_t    g_frag_inv;    /* 1=选中项反色高亮（菜单），0=正常显示（跑马灯演示） */
+static uint8_t    g_frag_line;   /* 选中项所在行 */
+static uint8_t    g_frag_idx;    /* 当前显示第几段 */
+static uint8_t    g_frag_tail;   /* 1=末尾段停顿中 */
+static uint32_t   g_frag_last;   /* 上次切换时刻 */
+
+/* 各子功能的私有状态 */
+static uint32_t g_led_tick;
+static uint8_t  g_led_on;
+
+static uint32_t g_light_tick;
+
+static uint32_t g_beep_tick;
+static uint8_t  g_beep_on;
+
+static uint8_t  g_sw_run;       /* 秒表是否在跑 */
+static uint32_t g_sw_start;     /* 本次开始时刻 */
+static uint32_t g_sw_elapsed;   /* 已累计毫秒 */
+static uint32_t g_sw_disp_tick; /* 显示刷新计时 */
+
+static void App_SetState(AppState_t s);
+
+/* ===================== 主菜单 ===================== */
+
+/* 分片：把菜单项切成分段字符串。
+ * 每段固定占满 16 列 = 内容(15) + 省略号或空字符(1)。
+ * 内容不足处用空格补齐，最后一段第 16 列用空格（避免切换时残留上一段内容）。
+ * 选中项不用 '>' 光标，改由整行反色高亮（OLED_ShowStringInv）标识，
+ * 原光标列已还给内容，每段可显示 15 字符。 */
+static void Menu_BuildFrag(char *str, MenuFrag_t *out)
+{
+    uint16_t len = strlen(str);
+    uint8_t  k = 0, i;
+
+    while (len > 0)
+    {
+        if (k >= MENU_SEG_MAX) break;                /* 越界保护：最多 MENU_SEG_MAX 段 */
+
+        uint8_t chunk = (len > MENU_CHARS) ? MENU_CHARS : (uint8_t)len;
+        uint8_t more  = (len > MENU_CHARS);          /* 是否还有后续 → 尾列放省略号 */
+
+        for (i = 0; i < MENU_CHARS; i++)             /* 内容位，不足用空格补齐 */
+            out->seg[k][i] = (i < chunk) ? str[i] : ' ';
+        out->seg[k][MENU_CHARS] = more ? OLED_CHAR_ELLIPSIS : ' ';
+        out->seg[k][MENU_CHARS + 1] = '\0';
+
+        str += chunk;
+        len -= chunk;
+        k++;
+    }
+    out->n = k;
+}
+
+/* 显示一个菜单项的第一段（静态视图）。选中项反色高亮，另存分片供动画推进。 */
+static void Menu_ShowItem(uint8_t line, uint8_t idx, char *str)
+{
+    MenuFrag_t frag;
+    uint8_t    sel = (idx == g_cursor);
+    Menu_BuildFrag(str, &frag);
+
+    if (sel) OLED_ShowStringInv(line, 1, frag.seg[0]);  /* 选中：整行反色高亮 */
+    else     OLED_ShowString(line, 1, frag.seg[0]);     /* 未选中：正常显示 */
+
+    if (sel)                                   /* 选中项：保存分片与状态，供分段动画用 */
+    {
+        g_frag      = frag;
+        g_frag_inv  = 1;
+        g_frag_line = line;
+        g_frag_idx  = 0;
+        g_frag_tail = 0;
+        g_frag_last = Timer_GetTick();
+    }
+}
+
+static void Menu_Draw(void)
+{
+    uint8_t i, start, idx;
+    OLED_Clear();
+
+    /* 滚动窗口：选中项在第 4 行之前窗口从第 0 项开始；
+       选中项一旦到达第 4 行，窗口跟着下移，保证选中行始终可见 */
+    if (g_cursor < MENU_PAGE)
+        start = 0;
+    else
+        start = g_cursor - (MENU_PAGE - 1);
+
+    for (i = 0; i < MENU_PAGE; i++)
+    {
+        idx = start + i;
+        if (idx >= MENU_COUNT) break;               /* 超出总项数则不再显示 */
+        Menu_ShowItem(i + 1, idx, g_menu_items[idx]);
+    }
+}
+
+/* 分段动画推进：非末尾段每 3 秒切一段，末尾段停 5 秒回到开头。仅选中项超长时生效。 */
+static void Menu_AdvanceFrag(uint32_t now)
+{
+    if (g_frag.n <= 1) return;                      /* 不分片，无需推进 */
+
+    if (g_frag_tail)
+    {
+        if ((int32_t)(now - g_frag_last) >= 5000)   /* 末尾停 5 秒回开头 */
+        {
+            g_frag_tail  = 0;
+            g_frag_idx   = 0;
+            g_frag_last  = now;
+            if (g_frag_inv) OLED_ShowStringInv(g_frag_line, 1, g_frag.seg[0]);
+            else            OLED_ShowString(g_frag_line, 1, g_frag.seg[0]);
+        }
+    }
+    else
+    {
+        if ((int32_t)(now - g_frag_last) >= 3000)   /* 每 3 秒切下一段 */
+        {
+            g_frag_last = now;
+            if (g_frag_idx >= g_frag.n - 1)
+                g_frag_tail = 1;                    /* 已到最后一段 → 停顿 */
+            else
+                g_frag_idx++;
+            if (g_frag_inv) OLED_ShowStringInv(g_frag_line, 1, g_frag.seg[g_frag_idx]);
+            else            OLED_ShowString(g_frag_line, 1, g_frag.seg[g_frag_idx]);
+        }
+    }
+}
+
+static void Menu_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY1_PRESS)                            /* KEY1：下移 */
+    {
+        g_cursor = (g_cursor + 1) % MENU_COUNT;
+        Menu_Draw();                                 /* Menu_ShowItem 已把 g_frag_last 重置为当前时刻，直接推进也不会误切 */
+    }
+    else if (key & KEY2_PRESS)                       /* KEY2：进入 */
+    {
+        App_SetState((AppState_t)(STATE_LED + g_cursor));
+        return;
+    }
+
+    /* 每个主循环推进选中项的分段动画（Menu_Draw 只在按键时刷新，不能只靠它） */
+    Menu_AdvanceFrag(now);
+}
+
+/* ===================== 状态切换 =====================
+ * 每次进入一个状态时做一次性初始化并刷新整屏，
+ * 之后在 Update 里只刷新变化的内容，减少闪烁。
+ */
+static void App_SetState(AppState_t s)
+{
+    g_state = s;
+    switch (s)
+    {
+        case STATE_MENU:
+            Menu_Draw();
+            break;
+
+        case STATE_LED:
+            LED_Init();
+            g_led_on   = 0;
+            g_led_tick = Timer_GetTick();
+            OLED_Clear();
+            OLED_ShowString(1, 1, "LED Blink");
+            OLED_ShowString(2, 1, "State: OFF");
+            OLED_ShowString(4, 1, "Key2: back");
+            break;
+
+        case STATE_LIGHT:
+            Lightsenser_Init();
+            g_light_tick = Timer_GetTick();
+            OLED_Clear();
+            OLED_ShowString(1, 1, "Light Sensor");
+            OLED_ShowString(4, 1, "Key2: back");
+            break;
+
+        case STATE_BUZZER:
+            FMQ_Init();
+            g_beep_on   = 0;
+            g_beep_tick = Timer_GetTick();
+            OLED_Clear();
+            OLED_ShowString(1, 1, "Buzzer Alarm");
+            OLED_ShowString(4, 1, "Key2: back");
+            break;
+
+        case STATE_STOPWATCH:
+            g_sw_run      = 0;
+            g_sw_elapsed  = 0;
+            g_sw_disp_tick = Timer_GetTick();
+            OLED_Clear();
+            OLED_ShowString(1, 1, "Stopwatch");
+            OLED_ShowString(2, 1, "00:00.0");
+            OLED_ShowString(3, 1, "K1:run K2:back");
+            OLED_ShowString(4, 1, "K1 long: reset");
+            break;
+
+        case STATE_LIGHT_AND_LIGHT:
+            Lightsenser_Init();
+            g_light_tick = Timer_GetTick();
+            OLED_Clear();
+            OLED_ShowString(1, 1, "Light and Light");
+            OLED_ShowString(4, 1, "Key2: back");
+            break;
+
+        case STATE_MARQUEE:
+            OLED_Clear();
+            OLED_ShowString(1, 1, "Marquee Demo");
+            OLED_ShowString(4, 1, "Key2: back");
+            /* 第二行演示分段显示：构建分片并显示第一段（不反色） */
+            Menu_BuildFrag("Hello STM32! This is a scrolling text demo 1234567890", &g_frag);
+            g_frag_inv  = 0;
+            g_frag_line = 2;
+            g_frag_idx  = 0;
+            g_frag_tail = 0;
+            g_frag_last = Timer_GetTick();
+            OLED_ShowString(2, 1, g_frag.seg[0]);
+            break;
+    }
+}
+
+/* ===================== 子功能：LED 闪烁 ===================== */
+static void Led_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY2_PRESS) { App_SetState(STATE_MENU); return; }
+
+    if (now - g_led_tick >= 500)                     /* 每 500ms 翻转一次 */
+    {
+        g_led_tick = now;
+        g_led_on   = !g_led_on;
+        if (g_led_on) LED_On(); else LED_Off();
+        OLED_ShowString(2, 1, g_led_on ? "State: ON " : "State: OFF");
+    }
+}
+
+/* ===================== 子功能：光敏检测 ===================== */
+static void Light_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY2_PRESS) { App_SetState(STATE_MENU); return; }
+
+    if (now - g_light_tick >= 200)                   /* 每 200ms 读取一次 */
+    {
+        g_light_tick = now;
+        uint8_t v = LightGet();
+        /* 光敏模块 DO 极性因硬件而异：这里假设 高电平=暗、低电平=亮，可自行互换 */
+        OLED_ShowString(2, 1, v ? "Dark  " : "Bright");
+        OLED_ShowString(3, 1, "DO=");
+        OLED_ShowNum(3, 4, v, 1);
+    }
+}
+
+/* ===================== 子功能：Light and Light（第5项，占位演示） ===================== */
+static void LightAndLight_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY2_PRESS) { App_SetState(STATE_MENU); return; }
+
+    if (now - g_light_tick >= 200)
+    {
+        g_light_tick = now;
+        uint8_t v = LightGet();
+        OLED_ShowString(2, 1, v ? "Dark  " : "Bright");
+        OLED_ShowString(3, 1, "DO=");
+        OLED_ShowNum(3, 4, v, 1);
+    }
+}
+
+/* ===================== 子功能：分段显示演示 ===================== */
+static void Marquee_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY2_PRESS) { App_SetState(STATE_MENU); return; }
+
+    /* 每个主循环推进第二行的分段动画 */
+    Menu_AdvanceFrag(now);
+}
+
+/* ===================== 子功能：蜂鸣器报警 ===================== */
+static void Buzzer_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY2_PRESS) { FMQ_Off(); App_SetState(STATE_MENU); return; }
+
+    if (now - g_beep_tick >= 100)                    /* 响 100ms 停 100ms */
+    {
+        g_beep_tick = now;
+        g_beep_on   = !g_beep_on;
+        if (g_beep_on) FMQ_On(); else FMQ_Off();
+    }
+}
+
+/* ===================== 子功能：秒表 ===================== */
+static void Stopwatch_Update(uint32_t now, uint8_t key)
+{
+    if (key & KEY1_PRESS)                            /* KEY1：启动/暂停 */
+    {
+        if (g_sw_run)
+        {
+            g_sw_elapsed += now - g_sw_start;        /* 把这一段累加进去 */
+            g_sw_run = 0;
+        }
+        else
+        {
+            g_sw_run   = 1;
+            g_sw_start = now;
+        }
+    }
+    else if (key & KEY1_LONG)                        /* KEY1 长按：复位 */
+    {
+        g_sw_run     = 0;
+        g_sw_elapsed = 0;
+        g_sw_disp_tick = now;
+    }
+    else if (key & KEY2_PRESS)                       /* KEY2：返回 */
+    {
+        App_SetState(STATE_MENU);
+        return;
+    }
+
+    if (now - g_sw_disp_tick >= 100)                 /* 每 100ms 刷新显示 */
+    {
+        g_sw_disp_tick = now;
+        uint32_t total   = g_sw_elapsed + (g_sw_run ? (now - g_sw_start) : 0);
+        uint32_t minutes = total / 60000;
+        uint32_t seconds = (total / 1000) % 60;
+        uint32_t tenths  = (total % 1000) / 100;
+
+        OLED_ShowNum(2, 1, minutes, 2);
+        OLED_ShowChar(2, 3, ':');
+        OLED_ShowNum(2, 4, seconds, 2);
+        OLED_ShowChar(2, 6, '.');
+        OLED_ShowNum(2, 7, tenths, 1);
+    }
+}
+
+/* ===================== 主函数 ===================== */
+int main(void)
+{
+    OLED_Init();
+    Key_Init();
+    Timer_Init();
+
+    App_SetState(STATE_MENU);
+
+    while (1)
+    {
+        uint32_t now = Timer_GetTick();
+        uint8_t  key = Key_Scan();                   /* 非阻塞，随时可调用 */
+
+        switch (g_state)
+        {
+            case STATE_MENU:      Menu_Update(now, key);          break;
+            case STATE_LED:       Led_Update(now, key);      break;
+            case STATE_LIGHT:     Light_Update(now, key);    break;
+            case STATE_BUZZER:    Buzzer_Update(now, key);   break;
+            case STATE_STOPWATCH: Stopwatch_Update(now, key);break;
+            case STATE_LIGHT_AND_LIGHT: LightAndLight_Update(now, key); break;
+            case STATE_MARQUEE:  Marquee_Update(now, key);   break;
+        }
+    }
+}

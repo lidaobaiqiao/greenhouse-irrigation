@@ -1,0 +1,9 @@
+WIFI AP Greenhouse http://192.168.4.1 clients=1
+AP actual ssid=Greenhouse channel=1 hidden=0 mac=CC:68:C7:FC:58:81 clients=1
+WIFI AP Greenhouse http://192.168.4.1 clients=1
+AP actual ssid=Greenhouse channel=1 hidden=0 mac=CC:68:C7:FC:58:81 clients=1
+WEB RECEIVED id=3 action=reverse (not executed)
+WEB RECEIVED id=4 action=forward (not executed)
+WEB RECEIVED id=5 action=reverse (not executed)
+WIFI AP Greenhouse http://192.168.4.1 clients=1
+AP actual ssid=Greenhouse channel=1 hidden=0 mac=CC:68:C7:FC:58:81 clients=1

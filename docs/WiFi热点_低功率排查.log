@@ -1,0 +1,29 @@
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+WIFI AP Greenhouse http://192.168.4.1 clients=0
+AP actual ssid=Greenhouse channel=1 hidden=0 mac=CC:68:C7:FC:58:81 clients=0
+AP tx_power=8.50 dBm
+STM32 ACK seq=5 result=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ACK seq=6 result=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ACK seq=7 result=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ACK seq=8 result=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ACK seq=9 result=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+STM32 ONLINE motor=STOPPED steps=0
+WIFI AP Greenhouse http://192.168.4.1 clients=0
+AP actual ssid=Greenhouse channel=1 hidden=0 mac=CC:68:C7:FC:58:81 clients=0
+AP tx_power=8.50 dBm
+

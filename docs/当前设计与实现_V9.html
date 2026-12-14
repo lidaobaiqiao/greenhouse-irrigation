@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>30×30 灌溉原型：当前设计与实现 V9</title><style>
+:root{color-scheme:light;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#22352c;background:#f4f6f3}
+*{box-sizing:border-box}body{margin:0;font-size:15px;line-height:1.85}
+header{background:#173f30;color:#fff;padding:34px max(24px,calc((100vw - 1180px)/2)) 30px}
+header p{margin:0;color:#c0d9cb;font-size:13px;letter-spacing:1px}
+header h1{font-size:29px;line-height:1.5;margin:10px 0 12px;font-weight:650}
+.tag{display:inline-block;padding:4px 12px;border:1px solid #638474;border-radius:16px;color:#e3efe7;font-size:12px}
+.layout{max-width:1228px;margin:30px auto;display:grid;grid-template-columns:230px minmax(0,1fr);gap:25px;padding:0 24px}
+nav{position:sticky;top:20px;align-self:start;font-size:13px;color:#596e60;border-left:3px solid #cddbd1;padding:0 12px}
+nav strong{display:block;font-size:12px;letter-spacing:2px;margin:0 0 10px}nav ul{list-style:none;padding:0;margin:0}nav li{margin:8px 0;line-height:1.7}
+nav a{color:inherit;text-decoration:none}nav a:hover{color:#087148}
+article{min-width:0;background:#fff;border:1px solid #dee6dd;border-radius:12px;padding:25px 32px 40px}
+article>p:first-child{font-size:13px;color:#708274;margin-top:0}
+h2{font-size:22px;color:#184d35;border-bottom:1px solid #dce7db;padding-bottom:8px;margin:36px 0 18px;scroll-margin-top:20px}
+h2:first-of-type{margin-top:20px}h3{font-size:17px;margin-top:25px}
+p{margin:13px 0}a{color:#156d4a;text-underline-offset:3px;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.8;margin:18px 0}
+th,td{border:1px solid #dce4da;padding:9px 11px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#edf4ed;color:#224e36;font-weight:600}tbody tr:nth-child(even){background:#fafcf8}
+code{font:12.5px/1.8 Consolas,monospace;background:#edf2ec;border-radius:3px;padding:2px 4px;overflow-wrap:anywhere}
+pre{background:#edf3ed;padding:18px;overflow:auto;border-radius:8px;line-height:1.65}pre code{padding:0;white-space:pre;background:none}
+li{margin:7px 0}footer{max-width:1180px;padding:0 24px 35px;margin:auto;color:#768577;font-size:12px}
+@media(max-width:850px){.layout{display:block;margin-top:20px;padding:0 14px}nav{position:static;margin:0 0 20px}article{padding:18px}header{padding:26px 22px}header h1{font-size:25px}table{font-size:12px}th,td{padding:7px}}
+@media print{nav,footer{display:none}header{background:#fff;color:#111;padding:0}header p{color:#555}.tag{color:#222}.layout{display:block;padding:0;margin:15px 0}article{border:0;padding:0}h2{break-after:avoid}tr{break-inside:avoid}body{background:#fff}a{color:#111}}
+</style></head><body>
+<header><p>GREENHOUSE / 当前设计基线 · 2026-12-09</p><h1>30×30 灌溉原型：当前设计与实现 V9</h1>
+<span class="tag">正常控制已实测 · 机械与自动灌溉待整合</span></header>
+<main class="layout"><nav aria-label="目录"><strong>阅读目录</strong><div class="toc">
+<ul>
+<li><a href="#1">1. 当前交付范围</a></li>
+<li><a href="#2">2. 实际架构与职责</a></li>
+<li><a href="#3">3. 当前接线</a></li>
+<li><a href="#4">4. 电机执行规则</a></li>
+<li><a href="#5-wi-fi">5. Wi-Fi、网页与反馈</a></li>
+<li><a href="#6">6. 串口协议及可靠性</a></li>
+<li><a href="#7">7. 代码结构与开发环境</a></li>
+<li><a href="#8">8. 水位检测：器件已购，采集和闭环尚未实现</a></li>
+<li><a href="#9">9. 机械与水路：保留设计方向，解除错误定案</a></li>
+<li><a href="#10">10. 验证记录与未验证边界</a></li>
+<li><a href="#11">11. 文档使用顺序</a></li>
+</ul>
+</div>
+</nav><article>
+<p>更新日期：2026-12-09。基线：2026-12-07 完成并由用户确认正常的本地与手机电机控制版本；本次重新核对磁盘源码及保存的联调记录。</p>
+<h2 id="1">1. 当前交付范围</h2>
+<p>当前已完成的是<strong>本地菜单与手机网页共同控制步进电机</strong>：手机连接 ESP32 热点，网页发出操作，ESP32 转发串口命令，STM32 调用电机驱动并回报状态。本地三键菜单使用同一个电机模块。</p>
+<p>这套功能是后续灌溉机械的控制基础。当前电机正、反转仍为固定测试行程，不能将软件步数直接解释为闸门位置。机械装配、行程标定、限位检测、水位检测和自动灌溉闭环不在已完成范围内。</p>
+<table>
+<thead>
+<tr>
+<th>功能</th>
+<th>实现状态</th>
+<th>已有证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OLED 与三键菜单</td>
+<td>已完成</td>
+<td>用户确认可用，后续电机操作沿用</td>
+</tr>
+<tr>
+<td>28BYJ-48 正转、反转、暂停、继续、停止</td>
+<td>已完成</td>
+<td>用户本地实测正常</td>
+</tr>
+<tr>
+<td>ESP32 Wi-Fi 热点与手机网页</td>
+<td>已完成</td>
+<td>无线扫描、设备日志及用户手机访问</td>
+</tr>
+<tr>
+<td>USART3 双向收发、CRC、查询与状态回报</td>
+<td>已完成</td>
+<td>保存的实际串口日志</td>
+</tr>
+<tr>
+<td>手机实际控制电机</td>
+<td>正常操作场景已通过</td>
+<td>9 次控制成功 ACK、软件状态变化及用户肯定反馈</td>
+</tr>
+<tr>
+<td>会话握手、超时重发、最近 8 请求去重</td>
+<td>已实现</td>
+<td>源码及正常会话运行；故障场景未单独实测</td>
+</tr>
+<tr>
+<td>闸门到位、绳索打滑、实际位置判断</td>
+<td>未接入</td>
+<td>软件状态不能代替机械测量</td>
+</tr>
+<tr>
+<td>限位与水位闭环、自动灌溉</td>
+<td>待实现</td>
+<td>V8 中有关内容属于规划</td>
+</tr>
+<tr>
+<td>路由器配网、互联网远程访问</td>
+<td>未实现</td>
+<td>当前仅手机直连热点</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2">2. 实际架构与职责</h2>
+<pre><code class="language-text">手机浏览器 ── Wi-Fi / HTTP ── ESP32-C3 SuperMini
+                                  │
+                             UART1 / 115200
+                                  │
+                             USART3 / 115200
+                                  │
+三键 + OLED ─────────────── STM32F103C8T6
+                                  │
+                            Motor 模块 PA4～PA7
+                                  │
+                            ULN2003 → 28BYJ-48
+</code></pre>
+<p>ESP32 负责热点、网页、请求接收、串口转发、重发与状态展示。STM32 负责操作是否允许、驱动换相、本地菜单和电机软件状态。网页与 OLED 不各自维护一份电机执行状态。</p>
+<p>网页操作的顺序为：HTTP 请求被接收排队 → 串口发往 STM32 → STM32 校验会话和重复请求 → 调用 Motor 函数或拒绝 → 返回 ACK 和状态 → 网页更新。</p>
+<p>“ESP32 收到”只证明网络请求到达；“STM32 已确认”表示其控制函数已被调用。实际机械运动和到位仍需观察或传感器验证。</p>
+<h2 id="3">3. 当前接线</h2>
+<table>
+<thead>
+<tr>
+<th>模块端</th>
+<th>STM32 端 / 电源端</th>
+<th>当前用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OLED SCL</td>
+<td>PB8</td>
+<td>软件 I²C 时钟</td>
+</tr>
+<tr>
+<td>OLED SDA</td>
+<td>PB9</td>
+<td>软件 I²C 数据</td>
+</tr>
+<tr>
+<td>切换键</td>
+<td>PB13</td>
+<td>下移菜单</td>
+</tr>
+<tr>
+<td>确认键</td>
+<td>PB15</td>
+<td>进入、执行、保存</td>
+</tr>
+<tr>
+<td>返回键</td>
+<td>PA9</td>
+<td>返回菜单</td>
+</tr>
+<tr>
+<td>ESP32 GPIO5，UART1 RX</td>
+<td>PB10，USART3 TX</td>
+<td>STM32 → ESP32</td>
+</tr>
+<tr>
+<td>ESP32 GPIO6，UART1 TX</td>
+<td>PB11，USART3 RX</td>
+<td>ESP32 → STM32</td>
+</tr>
+<tr>
+<td>ULN2003 IN1</td>
+<td>PA4</td>
+<td>电机 A 相控制</td>
+</tr>
+<tr>
+<td>ULN2003 IN2</td>
+<td>PA5</td>
+<td>电机 B 相控制</td>
+</tr>
+<tr>
+<td>ULN2003 IN3</td>
+<td>PA6</td>
+<td>电机 C 相控制</td>
+</tr>
+<tr>
+<td>ULN2003 IN4</td>
+<td>PA7</td>
+<td>电机 D 相控制</td>
+</tr>
+<tr>
+<td>ULN2003 IN5～IN7（若板上有）</td>
+<td>不使用</td>
+<td>当前只用四路</td>
+</tr>
+<tr>
+<td>28BYJ-48 五线插头</td>
+<td>驱动板配套电机插座</td>
+<td>电机接驱动板</td>
+</tr>
+<tr>
+<td>驱动板电源正极 / 负极</td>
+<td>5V 电源 / GND</td>
+<td>对应已使用的 5V 电机</td>
+</tr>
+<tr>
+<td>两块板与驱动板 GND</td>
+<td>共地</td>
+<td>信号共同参考</td>
+</tr>
+<tr>
+<td>ST-Link SWDIO / SWCLK</td>
+<td>PA13 / PA14</td>
+<td>STM32 烧录与调试</td>
+</tr>
+</tbody>
+</table>
+<p>按键当前为<strong>另一端接 3.3V、GPIO 内部下拉、按下读高电平</strong>，以已验证的 Key.c 为准。历史对话中“按下接 GND”不是当前程序的接法。</p>
+<p>PA4～PA7 属于电机控制；PB10/PB11 属于硬件串口。PB12/PB14 不是本工程串口 TX/RX 引脚。PA2/PA3 的 USART2 接法已停用。</p>
+<h3 id="_1">供电与烧录</h3>
+<p>STM32、ESP32 通信信号使用 3.3V 逻辑。5V 版电机经驱动板使用 5V，不能由 GPIO 或 STM32 的 3.3V 引脚供电。</p>
+<p>STM32 经 ST-Link 的 SWD 烧录；ESP32 经支持数据传输的 Type-C 线独立烧录。COM5 是本机联调时识别到的 ESP32 端口，不是跨电脑固定配置。</p>
+<p>用户曾观察到 ST-Link 使用 5V 时目标连接异常，切换到 3.3V 后恢复；软件直接连接时读到目标侧约 3.24～3.27V。这里记录现象，不将其推断为“所有 ST-Link 都只能使用 3.3V”。电源输出必须对应开发板的 3.3V 或 5V 输入端。USB 与面包板电源同时使用时，先确认电源路径，避免两个电源输出直接并联。</p>
+<h2 id="4">4. 电机执行规则</h2>
+<p>驱动对象：28BYJ-48 5V 版及 ULN2003。八拍半步序列为 <code>1, 3, 2, 6, 4, 12, 8, 9</code>。当前每次启动运行 <strong>2048 个半步</strong>，换相目标间隔 <strong>4ms</strong>，输出轴约转半圈；理想时长约 8.2 秒，主循环中的 OLED 刷新等处理可能延长时间。</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>当前行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正转 / 反转</td>
+<td>开始一次新的 2048 半步行程；正在运行时拒绝再次启动</td>
+</tr>
+<tr>
+<td>暂停</td>
+<td>只允许在运行时执行，保持当前相通电，步数保留</td>
+</tr>
+<tr>
+<td>继续</td>
+<td>只允许在暂停时执行，完成剩余步数</td>
+</tr>
+<tr>
+<td>停止</td>
+<td>关闭四相输出，保留已走步数供查看</td>
+</tr>
+<tr>
+<td>行程结束</td>
+<td>自动关闭四相并进入停止状态</td>
+</tr>
+<tr>
+<td>返回菜单 / 关闭手机页面</td>
+<td>不取消已开始的动作</td>
+</tr>
+</tbody>
+</table>
+<p>当前还允许在暂停状态下选择新的正转或反转，从零开始一段新行程。本地与远程均沿用这一规则。电机没有编码器反馈，软件步数不是实际位移或闸门到位证明。</p>
+<h2 id="5-wi-fi">5. Wi-Fi、网页与反馈</h2>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>当前值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模式</td>
+<td>ESP32 自建热点，手机直连，无需路由器</td>
+</tr>
+<tr>
+<td>SSID</td>
+<td><code>Greenhouse</code></td>
+</tr>
+<tr>
+<td>开发测试密码</td>
+<td><code>Greenhouse123</code></td>
+</tr>
+<tr>
+<td>页面</td>
+<td><code>http://192.168.4.1</code></td>
+</tr>
+<tr>
+<td>无线设置</td>
+<td>2.4GHz、信道 1、SSID 不隐藏、最多 4 个连接</td>
+</tr>
+<tr>
+<td>发射功率</td>
+<td>8.5dBm；用于当前 C3 SuperMini 热点可见性兼容</td>
+</tr>
+<tr>
+<td>页面资源</td>
+<td>全部随固件提供，无外部字体、脚本或图片依赖</td>
+</tr>
+</tbody>
+</table>
+<p>当前热点不提供互联网。手机提示无互联网时保持连接即可。手机端网页已由用户打开并操作。降低发射功率后，电脑主动扫描到与 ESP32 AP MAC 一致的热点，保存日志记录了实际配置。</p>
+<p><code>GET /api/status</code> 读取网络连接、电机软件状态、步数和最近命令结果。<code>POST /api/action</code> 接收 <code>forward/reverse/pause/resume/stop</code>，必须带 <code>controlVersion=2</code>。旧的仅接收演示页面会被拒绝，升级后需刷新。</p>
+<p>HTTP 202 只表示已排队。页面随后展示等待确认、STM32 已确认、STM32 拒绝或结果未确认。操作按钮与最近结果有明确反馈；停止可优先取代 ESP32 正在等待的动作请求。失联时不把旧电机值显示成当前状态。</p>
+<h2 id="6">6. 串口协议及可靠性</h2>
+<p>当前执行协议为 <strong>V2</strong>，完整字节定义见 <a href="串口协议_当前实现.md">串口协议_当前实现.md</a>。V9 是设计文档版本，不是另一个通信协议版本。</p>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>当前实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>物理链路</td>
+<td>ESP32 UART1 ↔ STM32 USART3，115200 / 8N1</td>
+</tr>
+<tr>
+<td>帧</td>
+<td><code>AA 55 LEN CMD SEQ PAYLOAD CRCL CRCH</code>，最大 39 字节</td>
+</tr>
+<tr>
+<td>校验</td>
+<td>CRC16/CCITT-FALSE，覆盖 LEN 至 PAYLOAD，CRC 低字节先发</td>
+</tr>
+<tr>
+<td>命令</td>
+<td><code>0x01</code> 握手、<code>0x13</code> 查询、<code>0x20</code> 电机动作、<code>0x81</code> ACK、<code>0x83</code> 电机软件状态</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>不完整接收 100ms 丢弃；500ms 无匹配 ACK 重发原帧，最多 3 次</td>
+</tr>
+<tr>
+<td>去重</td>
+<td>STM32 保存最近 8 个请求及原结果，包括查询；重复动作不重复调用 Motor</td>
+</tr>
+<tr>
+<td>会话</td>
+<td>ESP32 启动生成非零会话号；只有新会话握手清缓存，同会话握手不清缓存</td>
+</tr>
+<tr>
+<td>心跳</td>
+<td>ESP32 每 2 秒查询，STM32 每秒及应答后回报状态</td>
+</tr>
+<tr>
+<td>失联</td>
+<td>10 秒没有有效对端消息时标记失联，当前不自动停止或关闸</td>
+</tr>
+</tbody>
+</table>
+<p>STM32 重启后，ESP32 发现会话不匹配，会取消未确认动作并重新握手，不将旧动作跨重启自动重放。协议中的这些保护已实现，但不能据此声称断电、复位、丢包和重复帧的全部故障场景已实测通过。</p>
+<p>V8 的自动灌溉命令 <code>0x10/0x11/0x12/0x14/0x15</code> 及 <code>0x80/0x82</code> 灌溉状态、报警帧不是当前已实现接口，不能按旧表直接发送。</p>
+<h2 id="7">7. 代码结构与开发环境</h2>
+<table>
+<thead>
+<tr>
+<th>部分</th>
+<th>入口 / 模块</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>STM32 入口</td>
+<td><code>stm32/LED/User/main.c</code></td>
+<td>初始化、菜单、循环调度</td>
+</tr>
+<tr>
+<td>STM32 菜单</td>
+<td><code>User/menu.c/.h</code></td>
+<td>三键导航、页面刷新</td>
+</tr>
+<tr>
+<td>STM32 控制通信</td>
+<td><code>User/Communication.c/.h</code></td>
+<td>会话、去重、执行判断、应答</td>
+</tr>
+<tr>
+<td>STM32 驱动</td>
+<td><code>Hardware/Motor.c/.h</code></td>
+<td>4ms 目标间隔的步进换相</td>
+</tr>
+<tr>
+<td>STM32 UART</td>
+<td><code>Hardware/Esp32Link.c/.h</code></td>
+<td>USART3、中断接收和发送缓冲</td>
+</tr>
+<tr>
+<td>ESP32 入口</td>
+<td><code>esp32/Greenhouse/Greenhouse.ino</code></td>
+<td>调用通信、热点和网页模块</td>
+</tr>
+<tr>
+<td>ESP32 通信</td>
+<td><code>Communication.cpp/.h</code></td>
+<td>命令排队、匹配 ACK、重发、状态缓存</td>
+</tr>
+<tr>
+<td>ESP32 UART</td>
+<td><code>Stm32Link.cpp/.h</code></td>
+<td>UART1 收发</td>
+</tr>
+<tr>
+<td>ESP32 网络</td>
+<td><code>Network.cpp/GreenhouseNetwork.h</code></td>
+<td>热点与实际无线配置日志</td>
+</tr>
+<tr>
+<td>ESP32 网页</td>
+<td><code>WebControl.cpp/.h</code>、<code>WebPage.h</code></td>
+<td>HTTP 接口与手机页面</td>
+</tr>
+<tr>
+<td>协议定义</td>
+<td>两端的 <code>LinkProtocol.h</code></td>
+<td>帧与 CRC，当前文件内容相同，修改时同步</td>
+</tr>
+</tbody>
+</table>
+<p>STM32 使用 <strong>Keil5、ARMCC 5.06、STM32 标准外设库 SPL</strong>，工程为 <code>stm32/LED/LED.uvprojx</code>，下载产物为 <code>Objects/LED.hex</code> / <code>LED.axf</code>。</p>
+<p>ESP32 使用 <strong>Arduino IDE 2.3.11、Espressif ESP32 支持包 4.0.0</strong>，目标 <code>ESP32C3 Dev Module</code>、<code>USB CDC On Boot=Enabled</code>。项目目录名与入口名均为 <code>Greenhouse</code>。本轮文档同步不修改固件源码、不重新烧录设备。</p>
+<p>OLED 的 <code>4.Actions</code> 提供五种电机操作；<code>5.Tests → UART Link</code> 显示通信状态及查询计数。查询计数自动增加不是手机按钮点击次数。<code>Gate Toggle</code> 仍只翻本机演示状态，不能作为实际闸门控制入口。Config、Status 等灌溉配置与显示目前也不是完整灌溉闭环。</p>
+<h2 id="8">8. 水位检测：器件已购，采集和闭环尚未实现</h2>
+<h3 id="81">8.1 已确认事实与当前缺口</h3>
+<p>V8在2026-12-08已更正为<strong>用户已购买水位检测模块</strong>，但型号、供电、输出方式尚未确认。早期“自制双电极 + 两个11kΩ电阻、PA1激励/PA0采样”的方案只是推断，已撤回，不得继续当成既定接线。当前使用已购模块，不增加独立无线执行节点。</p>
+<p>当前Hardware目录没有水位采集模块，main.c中的<code>cfg_h_target</code>、<code>cfg_h_trigger</code>只是可编辑参数，<code>rt_float_on</code>没有接入传感器采样。OLED的H/FL字段不能作为真实水位或传感器有效性的证据。当前网页和0x83状态帧也只回报电机信息。</p>
+<table>
+<thead>
+<tr>
+<th>内容</th>
+<th>当前状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>水位检测模块</td>
+<td>已购，依据12月8日的设计更正；本轮未复核实物库存</td>
+</tr>
+<tr>
+<td>型号、额定供电、输出电平与接口</td>
+<td>待实物确认</td>
+</tr>
+<tr>
+<td>STM32采集引脚与电路</td>
+<td>未定，不能由旧PA0/PA1描述推定</td>
+</tr>
+<tr>
+<td>模块安装位置与触发高度</td>
+<td>拟位于末端或最不利副道，渠编号和高度待水路确定</td>
+</tr>
+<tr>
+<td>原始读数、稳定触发判断、状态显示</td>
+<td>未实现</td>
+</tr>
+<tr>
+<td>水位触发自动关闸</td>
+<td>未实现</td>
+</tr>
+</tbody>
+</table>
+<h3 id="82">8.2 计划职责与接口</h3>
+<pre><code class="language-text">已购水位检测模块
+        │ 实际输出接口待确认
+        ▼
+STM32 WaterLevel模块：原始采集 → 有效性检查 → 稳定判断
+        │
+        ├── 本地OLED / 串口状态 → ESP32 → 手机显示
+        │
+        └── 后续灌溉状态机：水位稳定触发 → 关闸 → 到位确认
+</code></pre>
+<p>水位采样和关闸判定放在STM32本地，手机和ESP32负责显示与发起任务，不承担必须联网才能完成的水位判断。<code>Hardware/WaterLevel.c/.h</code>及后续<code>User/Irrigation.c/.h</code>是拟增模块，当前尚不存在，不得在目录或验收表中标为已完成。</p>
+<p>接口确认后再选输入方式：开关量使用适当数字输入和有效电平；模拟量使用ADC并实测标定；若是串口型则重新分配可用通信接口。模块供电按其规格，输出必须与所选STM32输入兼容，不能把所有模块一律按3.3V供电，也不能将未知模拟电压直接接ADC。</p>
+<h3 id="83">8.3 判定与显示语义</h3>
+<p>拟提供“未知/无效、有效但未触发、稳定触发”三类状态，不能用一个默认零值掩盖模块未连接。原始输入和稳定结果分开记录；滤波、滞回或稳定时间由实际输出及水面波动试验决定，不先写死未经验证的阈值。</p>
+<p>若模块只提供到/不到的开关信号，页面就显示这一事实，不能虚构连续毫米水位。若确有模拟输出，先确认测量范围、安装方式和读数与水位的关系，再决定是否显示量化水位。</p>
+<p>触发高度首先由模块位置及结构决定。菜单修改Target/Trigger数值不能移动传感器，也不能据此声称实际检测高度已改变。目标水位、触发水位和关闸延迟期间继续进水的关系，需要在真实水路中标定。</p>
+<h3 id="84">8.4 接入与验证顺序</h3>
+<ol>
+<li>确认模块正反面型号/丝印、引脚定义、供电及输出规格，确定接线，更新WIRING。</li>
+<li>先只采集和显示原始信号，分别观察无水、有水及接近触发边界时的变化。</li>
+<li>增加有效性与稳定判定，验证水面波动不会频繁切换；失效判据需按模块能提供的信息制定。</li>
+<li>将结果通过有明确格式版本的状态接口同步到OLED和网页，不能把现有电机步数或FL演示位当成水位。</li>
+<li>单闸门开关和关到位判断可靠后，再接入灌溉流程：开始 → 开闸 → 进水监测 → 稳定触发 → 关闸 → 到位确认。</li>
+<li>分别验证未触发超时、传感器失效、手机退出/ESP32失联、水位触发后关闸延迟等场景，并记录实际结果。</li>
+</ol>
+<p>限位、水位和灌溉状态机都尚未接入，因此当前只能称正常电机控制核心完成，不能称自动灌溉闭环完成。水位采集可与机械装配并行推进，不必等全部闸门装好后才开始。</p>
+<h2 id="9">9. 机械与水路：保留设计方向，解除错误定案</h2>
+<p>30×30cm 为本轮沿用的原型占地。单闸门采用单绳贯穿并在穿孔处固定，导向滑轮提供实际绳路支承，双槽反向绕绳用于收放传动。上述是已有模型方向，不等于已装配或已完成负载验证。</p>
+<p>旧资料存在尚未统一的尺寸和数量：V8/规模文档写 6 副道、12 闸门、30mm 水道和 24mm 田埂；早先用户建模约束为田垄 3cm、水道 2cm；磁盘还有标为 <code>_x10</code> 的闸板 STL。不能把这些来源混成一套已确认参数。</p>
+<p>下一步应对照当前 Blender 模型和实际底盘，确认有效副道数、闸门数、田垄与水道宽度，统一尺寸表后再决定打印数量。现有 STL 包含 130 电机底座、双面牵引闸板及四槽卷线轮等旧件，不能直接整套下单打印；尤其电机座需匹配当前 28BYJ-48，绳路需匹配最新单绳机构。</p>
+<p>单闸门实际装配 → 空载开合 → 开合步数标定 → 限位接入 → 多闸门负载验证 → 水位与自动灌溉，是后续整合顺序。</p>
+<h2 id="10">10. 验证记录与未验证边界</h2>
+<table>
+<thead>
+<tr>
+<th>记录</th>
+<th>能支持的结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stm32/LED/Objects/remote-control-build.log</code></td>
+<td>最后记录的控制版本编译为 0 错误、0 警告</td>
+</tr>
+<tr>
+<td><a href="通信联调记录.log">通信联调记录.log</a></td>
+<td>查询与状态回报曾连续观察 15 秒正常</td>
+</tr>
+<tr>
+<td><a href="WiFi热点_低功率排查.log">WiFi热点_低功率排查.log</a></td>
+<td>实际热点参数回读为非隐藏、信道 1、8.5dBm</td>
+</tr>
+<tr>
+<td><a href="手机操作_ESP32接收记录.log">手机操作_ESP32接收记录.log</a></td>
+<td>手机请求真实到达 ESP32 接收处理程序</td>
+</tr>
+<tr>
+<td><a href="远程控制联调记录.log">远程控制联调记录.log</a></td>
+<td>9 次实际手机控制覆盖五种操作，STM32 均返回成功；暂停、继续、停止的软件状态对应变化</td>
+</tr>
+<tr>
+<td>用户本轮实物反馈</td>
+<td>本地电机正常；手机实际控制验证后反馈正常</td>
+</tr>
+</tbody>
+</table>
+<p>编译、Flash 校验、串口 ACK、软件状态、用户看到的实际运动是不同证据。现有证据支持正常操作链路可用，不支持“全部异常保护已验证”“闸门已到位”“多闸门带载可靠”或“自动灌溉已完成”。</p>
+<p>仍待验证：断线与恢复、重启时刻、丢 ACK、错误 CRC、软件缓冲溢出、重复请求、暂停保持的长期表现、机械卡滞、行程与限位、水位传感器、真实进水及关闸效果。</p>
+<h2 id="11">11. 文档使用顺序</h2>
+<ol>
+<li>本文件说明当前设计、实现范围和阶段状态。</li>
+<li><a href="../hardware/WIRING.md">hardware/WIRING.md</a> 为当前接线表；<a href="串口协议_当前实现.md">串口协议_当前实现.md</a> 为当前字节接口。</li>
+<li><a href="../stm32/LED/README.md">STM32 工程说明</a>、<a href="../esp32/Greenhouse/README.md">ESP32 工程说明</a> 说明运行与文件职责。</li>
+<li>V8 总规范、V7 调研、旧架构和规模文档保留为规划与历史资料；与当前实现冲突的条目按本次文档修订记录处理。</li>
+</ol>
+<p>本次同步前文档存放于 <a href="历史文档/2026-12-09_同步前/">历史文档/2026-12-09_同步前</a>。后续更改接口、引脚、动作语义或验收范围时，应同时更新对应接线、协议与实现状态。</p></article></main>
+<footer>由当前设计与实现_V9.md生成。旧版本与证据记录保留在项目目录，本文不修改固件或设备状态。</footer>
+</body></html>

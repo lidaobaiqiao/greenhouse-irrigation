@@ -1,0 +1,28 @@
+# 课程报告（含个人信息，不入库）
+*.pdf
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Node.js
+node_modules/
+
+# 工具会话数据
+.workbuddy/
+.dsh-super-code/
+
+# Keil MDK 编译产物与界面状态
+stm32/LED/Objects/
+stm32/LED/Listings/
+*.uvguix.*
+build.log
+DebugConfig/
+
+# Blender 备份文件
+*.blend1
+
+# 系统文件
+Thumbs.db
+Desktop.ini
