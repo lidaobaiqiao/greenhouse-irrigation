@@ -7,8 +7,8 @@
         "${workspaceFolder}/Library",
         "${workspaceFolder}/User",
         "${workspaceFolder}/Hardware",
-        "C:/Users/15537/AppData/Local/Arm/Packs/Keil/STM32F1xx_DFP/2.4.1/Device/Include",
-        "C:/Users/15537/AppData/Local/Arm/Packs/ARM/CMSIS/5.0.1/CMSIS/Include",
+        "C:/Users/${env:USERNAME}/AppData/Local/Arm/Packs/Keil/STM32F1xx_DFP/2.4.1/Device/Include",
+        "C:/Users/${env:USERNAME}/AppData/Local/Arm/Packs/ARM/CMSIS/5.0.1/CMSIS/Include",
         "E:/Keli/ARM/ARMCC/include"
       ],
       "defines": [

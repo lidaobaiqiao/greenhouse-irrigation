@@ -172,7 +172,7 @@ function buildCover() {
   const underline = { bottom: { style: BorderStyle.SINGLE, size: 4, color: "000000" }, top: NB, left: NB, right: NB };
   const noB = { top: NB, bottom: NB, left: NB, right: NB };
   const infoCell = (text, w, opts) => new TableCell({
-    width: { size: w, type: WidthType.PERCENTAGE },
+    width: { size: w, type: WidthType.DXA },
     columnSpan: opts && opts.span ? opts.span : 1,
     borders: (opts && opts.underline) ? underline : noB,
     margins: { top: 60, bottom: 60, left: 80, right: 80 },
@@ -186,34 +186,34 @@ function buildCover() {
 
   const infoTable = new Table({
     alignment: AlignmentType.CENTER,
-    width: { size: 76, type: WidthType.PERCENTAGE },
+    width: { size: 6680, type: WidthType.DXA },
     borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB },
     rows: [
       new TableRow({ cantSplit: true, children: [
-        infoCell("学　　院：", 42, { align: AlignmentType.RIGHT }),
-        infoCell("计算机与信息技术学院", 58, { underline: true }),
+        infoCell("学　　院：", 3000, { align: AlignmentType.RIGHT }),
+        infoCell("计算机与信息技术学院", 3680, { underline: true, span: 3 }),
       ]}),
       new TableRow({ cantSplit: true, children: [
-        infoCell("专　　业：", 42, { align: AlignmentType.RIGHT }),
-        infoCell("物联网工程", 58, { underline: true }),
+        infoCell("专　　业：", 3000, { align: AlignmentType.RIGHT }),
+        infoCell("物联网工程", 3680, { underline: true, span: 3 }),
       ]}),
       new TableRow({ cantSplit: true, children: [
-        infoCell("年　　级：", 42, { align: AlignmentType.RIGHT }),
-        infoCell("2023级", 58, { underline: true }),
+        infoCell("年　　级：", 3000, { align: AlignmentType.RIGHT }),
+        infoCell("2023级", 3680, { underline: true, span: 3 }),
       ]}),
       new TableRow({ cantSplit: true, children: [
-        infoCell("姓　　名：", 42, { align: AlignmentType.RIGHT }),
-        infoCell("XXXXXXXXX", 58, { underline: true }),
+        infoCell("姓　　名：", 3000, { align: AlignmentType.RIGHT }),
+        infoCell("XXXXXXXXX", 3680, { underline: true, span: 3 }),
       ]}),
       new TableRow({ cantSplit: true, children: [
-        infoCell("论文（设计）题目：", 42, { align: AlignmentType.RIGHT }),
-        infoCell("基于STM32与ESP32的大棚灌溉控制系统设计与实现", 58, { underline: true }),
+        infoCell("论文（设计）题目：", 3000, { align: AlignmentType.RIGHT }),
+        infoCell("基于STM32与ESP32的大棚灌溉控制系统设计与实现", 3680, { underline: true, span: 3 }),
       ]}),
       new TableRow({ cantSplit: true, children: [
-        infoCell("指导教师：", 42, { align: AlignmentType.RIGHT }),
-        infoCell("XXXXX", 22, { underline: true }),
-        infoCell("职　称：", 18, { align: AlignmentType.RIGHT }),
-        infoCell("XXXXX", 18, { underline: true }),
+        infoCell("指导教师：", 3000, { align: AlignmentType.RIGHT }),
+        infoCell("XXXXX", 1100, { underline: true }),
+        infoCell("职称：", 1100, { align: AlignmentType.RIGHT }),
+        infoCell("XXXXX", 1480, { underline: true }),
       ]}),
     ],
   });
